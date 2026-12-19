@@ -1,0 +1,340 @@
+/**
+ * app.js
+ * Ponto de entrada da aplicação: inicializa o IndexedDB, monta a navegação
+ * responsiva (sidebar no desktop, barra inferior no mobile), gerencia o loop
+ * de atualização visual baseado em timestamps, alternância automática do Pomodoro
+ * e retorno de segundo plano.
+ */
+(function (StudyApp) {
+  'use strict';
+
+  const NAV_ITEMS = [
+    { id: 'study', label: 'Estudar', icon: 'timer' },
+    { id: 'subjects', label: 'Matérias', icon: 'book' },
+    { id: 'exams', label: 'Provas', icon: 'flag' },
+    { id: 'calendar', label: 'Calendário', icon: 'calendar' },
+    { id: 'stats', label: 'Estatísticas', shortLabel: 'Gráficos', icon: 'chart' },
+    { id: 'settings', label: 'Ajustes', icon: 'settings' }
+  ];
+
+  let tickTimerId = null;
+
+  function formatMiniCountdown(ms) {
+    const totalSeconds = Math.max(0, Math.ceil(ms / StudyApp.time.MS_SEC));
+    const minutes = Math.floor(totalSeconds / 60);
+    const seconds = totalSeconds % 60;
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${pad(minutes)}:${pad(seconds)}`;
+  }
+
+  /** Constrói os links de navegação na sidebar (desktop) e bottom nav (mobile). */
+  function buildNavigation() {
+    const ICONS = StudyApp.ui.ICONS;
+    const sidebarNav = document.getElementById('sidebar-nav');
+    const bottomNav = document.getElementById('bottom-nav');
+
+    if (sidebarNav) {
+      sidebarNav.innerHTML = NAV_ITEMS.map(
+        (item) => `
+          <button type="button" class="nav-item" data-nav="${item.id}">
+            ${ICONS[item.icon]}
+            <span>${item.label}</span>
+          </button>
+        `
+      ).join('');
+    }
+
+    if (bottomNav) {
+      bottomNav.innerHTML = NAV_ITEMS.map(
+        (item) => `
+          <button type="button" class="bottom-nav-item" data-nav="${item.id}">
+            ${ICONS[item.icon]}
+            <span>${item.shortLabel || item.label}</span>
+          </button>
+        `
+      ).join('');
+    }
+
+    document.querySelectorAll('[data-nav]').forEach((btn) => {
+      btn.addEventListener('click', () => navigate(btn.dataset.nav));
+    });
+  }
+
+  /** Destaca o item ativo nos menus. */
+  function updateActiveNav() {
+    document.querySelectorAll('[data-nav]').forEach((btn) => {
+      const isActive = btn.dataset.nav === StudyApp.state.currentView;
+      btn.classList.toggle('active', isActive);
+      if (isActive) btn.setAttribute('aria-current', 'page');
+      else btn.removeAttribute('aria-current');
+    });
+  }
+
+  /** Renderiza uma tela no container principal. */
+  function navigate(viewId) {
+    const target = StudyApp.views[viewId] ? viewId : 'study';
+    StudyApp.state.currentView = target;
+    updateActiveNav();
+    refreshCurrentView();
+
+    // Atualiza o hash sem causar erros em file:// (Electron)
+    try {
+      if (window.location.hash !== `#${target}`) {
+        window.history.replaceState(null, '', `#${target}`);
+      }
+    } catch (_) {
+      // Ambientes restritos podem bloquear replaceState
+    }
+
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }
+
+  /** Re-renderiza a view atualmente exibida. */
+  function refreshCurrentView() {
+    const root = document.getElementById('view-root');
+    const view = StudyApp.views[StudyApp.state.currentView];
+    if (root && view && typeof view.render === 'function') {
+      view.render(root);
+    }
+  }
+
+  /**
+   * Trata a troca de fase do Pomodoro: som sintetizado, vibração, toast,
+   * notificação de sistema (quando em segundo plano) e atualização visual.
+   */
+  function handlePomodoroTransition(transition, opts) {
+    const options = opts || {};
+    if (!transition || transition.stalledByLimit) return;
+
+    const toBreak = transition.toPhase === 'break';
+    const title = toBreak ? 'Hora do descanso!' : 'De volta aos estudos!';
+    const body = toBreak
+      ? `Ciclo ${transition.cycle} concluído. Descanse um pouco — a pausa não entra nas estatísticas.`
+      : `Ciclo ${transition.cycle} iniciado: ${transition.subjectName} · ${transition.topicName}.`;
+
+    if (StudyApp.sound) {
+      if (toBreak) StudyApp.sound.playBreakStart();
+      else StudyApp.sound.playStudyStart();
+      if (!options.fromManualSkip) {
+        StudyApp.sound.vibrate(toBreak ? [150, 70, 150] : [120, 50, 120, 50, 180]);
+        StudyApp.sound.notify(title, body);
+      }
+    }
+
+    StudyApp.ui.toast(
+      options.fromManualSkip ? (toBreak ? 'Descanso iniciado.' : `Ciclo ${transition.cycle} iniciado!`) : `${title} ${body}`,
+      toBreak ? 'info' : 'success',
+      options.fromManualSkip ? 3000 : 5500
+    );
+
+    if (StudyApp.views.study && typeof StudyApp.views.study.markPhaseTransition === 'function') {
+      StudyApp.views.study.markPhaseTransition();
+    }
+
+    updateGlobalLiveIndicators();
+    if (StudyApp.state.currentView === 'study' || StudyApp.state.currentView === 'calendar') {
+      refreshCurrentView();
+    }
+  }
+
+  /**
+   * Atualiza os indicadores globais de sessão em andamento (sidebar desktop e topbar mobile).
+   * Clicar neles leva rapidamente de volta à tela "Estudar".
+   */
+  function updateGlobalLiveIndicators() {
+    const sidebarSlot = document.getElementById('sidebar-live-slot');
+    const mobileSlot = document.getElementById('mobile-live-slot');
+    const live = StudyApp.timer.getLiveMetrics();
+    const esc = StudyApp.escapeHtml;
+
+    if (!live || (!StudyApp.state.activeSegment && !StudyApp.state.activeBreak)) {
+      if (sidebarSlot) sidebarSlot.innerHTML = '';
+      if (mobileSlot) mobileSlot.innerHTML = '';
+      return;
+    }
+
+    const pomo = live.pomodoro;
+    const isBreak = Boolean(pomo && pomo.phase === 'break');
+    const isTrunc = !isBreak && live.segmentTruncated;
+    const sub = StudyApp.state.activeSegment
+      ? StudyApp.resolveSubject(StudyApp.state.activeSegment)
+      : pomo && pomo.nextSubject
+        ? pomo.nextSubject
+        : { name: 'Pausa Pomodoro' };
+    const top = StudyApp.state.activeSegment
+      ? StudyApp.resolveTopic(StudyApp.state.activeSegment)
+      : pomo && pomo.nextTopic
+        ? pomo.nextTopic
+        : { name: `Ciclo ${pomo ? pomo.cycle : 1}` };
+
+    const clock = pomo
+      ? formatMiniCountdown(pomo.phaseRemainingMs)
+      : StudyApp.time.formatClock(live.sessionTotalCountedMs);
+    const mobileClock = isBreak ? `Pausa ${clock}` : clock;
+    const stateClass = isTrunc ? 'is-truncated' : isBreak ? 'is-break' : '';
+    const statusLabel = isTrunc
+      ? 'Limite atingido'
+      : isBreak
+        ? `Descanso · C${pomo.cycle}`
+        : pomo
+          ? `Foco · C${pomo.cycle}`
+          : 'Estudando agora';
+    const metaLabel = isBreak ? `Próximo: ${sub.name} · ${top.name}` : `${sub.name} · ${top.name}`;
+
+    if (sidebarSlot) {
+      const existingCard = sidebarSlot.querySelector('.sidebar-live');
+      if (!existingCard) {
+        sidebarSlot.innerHTML = `
+          <button type="button" class="sidebar-live ${stateClass}" id="sidebar-live-btn" title="Voltar para a sessão ativa">
+            <div class="sidebar-live-row">
+              <span class="pulse-dot"></span>
+              <span id="sidebar-live-status">${statusLabel}</span>
+            </div>
+            <div class="sidebar-live-time" id="sidebar-live-clock">${clock}</div>
+            <div class="sidebar-live-meta" id="sidebar-live-meta">${esc(metaLabel)}</div>
+          </button>
+        `;
+        sidebarSlot.querySelector('#sidebar-live-btn').addEventListener('click', () => {
+          navigate('study');
+        });
+      } else {
+        existingCard.classList.toggle('is-truncated', isTrunc);
+        existingCard.classList.toggle('is-break', !isTrunc && isBreak);
+        const statusEl = sidebarSlot.querySelector('#sidebar-live-status');
+        const clockEl = sidebarSlot.querySelector('#sidebar-live-clock');
+        const metaEl = sidebarSlot.querySelector('#sidebar-live-meta');
+        if (statusEl) statusEl.textContent = statusLabel;
+        if (clockEl) clockEl.textContent = clock;
+        if (metaEl) metaEl.textContent = metaLabel;
+      }
+    }
+
+    if (mobileSlot) {
+      const existingPill = mobileSlot.querySelector('.mobile-live-pill');
+      if (!existingPill) {
+        mobileSlot.innerHTML = `
+          <button type="button" class="mobile-live-pill ${stateClass}" id="mobile-live-btn" title="Voltar para a sessão ativa">
+            <span class="pulse-dot"></span>
+            <span id="mobile-live-clock">${mobileClock}</span>
+          </button>
+        `;
+        mobileSlot.querySelector('#mobile-live-btn').addEventListener('click', () => {
+          navigate('study');
+        });
+      } else {
+        existingPill.classList.toggle('is-truncated', isTrunc);
+        existingPill.classList.toggle('is-break', !isTrunc && isBreak);
+        const clockEl = mobileSlot.querySelector('#mobile-live-clock');
+        if (clockEl) clockEl.textContent = mobileClock;
+      }
+    }
+  }
+
+  /** Executa checagem automática do Pomodoro + atualização visual via Date.now(). */
+  async function runTick() {
+    if (!StudyApp.state.activeSession) return;
+
+    try {
+      const transition = await StudyApp.timer.advancePomodoroIfNeeded();
+      if (transition && !transition.stalledByLimit) {
+        handlePomodoroTransition(transition);
+        return;
+      }
+    } catch (err) {
+      console.error('Erro na transição do Pomodoro:', err);
+    }
+
+    updateGlobalLiveIndicators();
+    const current = StudyApp.views[StudyApp.state.currentView];
+    if (current && typeof current.tick === 'function') {
+      current.tick();
+    }
+  }
+
+  /** Inicia o loop de atualização visual leve (500ms para transições suaves de segundo). */
+  function startTickLoop() {
+    if (tickTimerId) window.clearInterval(tickTimerId);
+    tickTimerId = window.setInterval(runTick, 500);
+  }
+
+  /** Recalcula imediatamente ao voltar do segundo plano (essencial no mobile/Capacitor). */
+  function bindResumeEvents() {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        runTick();
+      }
+    });
+    window.addEventListener('focus', runTick);
+    window.addEventListener('pageshow', runTick);
+  }
+
+  async function init() {
+    buildNavigation();
+    bindResumeEvents();
+
+    try {
+      await StudyApp.db.loadAllIntoState();
+      await StudyApp.db.seedDefaultCurriculum();
+    } catch (err) {
+      const root = document.getElementById('view-root');
+      if (root) {
+        root.innerHTML = `
+          <div class="card">
+            <div class="empty-state">
+              <div class="empty-icon">${StudyApp.ui.ICONS.alert}</div>
+              <h2 class="empty-title">Erro ao abrir banco local</h2>
+              <p class="empty-text">${StudyApp.escapeHtml(
+                err.message || 'IndexedDB não pôde ser inicializado neste ambiente.'
+              )}</p>
+            </div>
+          </div>
+        `;
+      }
+      return;
+    }
+
+    // Avança fases vencidas caso o app tenha sido fechado durante um Pomodoro
+    if (StudyApp.state.activeSession && StudyApp.state.activeSession.pomodoro) {
+      try {
+        await StudyApp.timer.advancePomodoroIfNeeded();
+      } catch (_) {
+        // Ignora erro silenciosamente e continua restauração
+      }
+    }
+
+    const hashView = window.location.hash.replace(/^#/, '');
+    const initialView = StudyApp.views[hashView] ? hashView : 'study';
+
+    navigate(initialView);
+    updateGlobalLiveIndicators();
+    startTickLoop();
+
+    // Se uma sessão foi restaurada após reabrir o app, avisa o usuário
+    if (StudyApp.state.activeSession && (StudyApp.state.activeSegment || StudyApp.state.activeBreak)) {
+      const live = StudyApp.timer.getLiveMetrics();
+      if (live && !StudyApp.state.activeBreak && live.segmentTruncated) {
+        StudyApp.ui.toast(
+          `Sessão retomada! O segmento atual ultrapassou o limite de ${StudyApp.time.formatLimit(
+            live.maxSegmentMs
+          )} e será truncado ao fechar.`,
+          'warning',
+          6000
+        );
+      } else {
+        StudyApp.ui.toast('Sessão em andamento restaurada pelo timestamp salvo.', 'success', 4000);
+      }
+    }
+  }
+
+  // Exporta funções globais de navegação/atualização
+  StudyApp.navigate = navigate;
+  StudyApp.refreshCurrentView = refreshCurrentView;
+  StudyApp.updateGlobalLiveIndicators = updateGlobalLiveIndicators;
+  StudyApp.handlePomodoroTransition = handlePomodoroTransition;
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})(window.StudyApp);

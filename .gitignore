@@ -1,0 +1,32 @@
+node_modules/
+dist/
+android/app/build/
+android/.gradle/
+android/build/
+android/local.properties
+*.apk
+
+# Arquivos temporários
+*.log
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+
+# Android/Gradle gerados
+android/.cxx/
+android/.externalNativeBuild/
+android/captures/
+android/app/release/
+*.aab
+
+# Chaves privadas de assinatura Android
+*.jks
+*.keystore
+key.properties
+
+# Variáveis de ambiente
+.env
+.env.*
+!.env.example

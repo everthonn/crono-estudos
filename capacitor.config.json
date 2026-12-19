@@ -1,0 +1,25 @@
+{
+  "appId": "br.pessoal.cronoestudos",
+  "appName": "CronoEstudos",
+  "webDir": "www",
+  "bundledWebRuntime": false,
+  "backgroundColor": "#0b0e14",
+  "android": {
+    "backgroundColor": "#0b0e14",
+    "allowMixedContent": false
+  },
+  "ios": {
+    "backgroundColor": "#0b0e14",
+    "contentInset": "automatic"
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 1200,
+      "launchAutoHide": true,
+      "backgroundColor": "#0b0e14",
+      "showSpinner": false,
+      "splashFullScreen": true,
+      "splashImmersive": true
+    }
+  }
+}
