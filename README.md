@@ -1,24 +1,33 @@
 # CronoEstudos
 
-Aplicativo pessoal de controle de tempo de estudos, construído em **HTML, CSS e JavaScript puro** (zero build step, zero dependências externas) com persistência em **IndexedDB**. A mesma pasta `www/` funciona diretamente no navegador, no desktop (**Electron**) e no mobile (**Capacitor**).
+Aplicativo pessoal de controle de tempo de estudos, construído em **HTML, CSS e JavaScript puro**. O fluxo principal funciona localmente com **IndexedDB**; o Firebase é opcional e seu SDK só é carregado ao abrir Ajustes. A pasta `www/` é compartilhada pelo navegador, desktop (**Electron**) e Android (**Capacitor**).
+
+## Funcionalidades
+
+- Cronômetro por matéria e assunto, com troca de assunto na mesma sessão e modo Pomodoro opcional.
+- Notas vinculadas a cada segmento de estudo, exibidas no histórico do calendário.
+- Lembretes para a próxima sessão, com vínculo opcional a uma matéria e um assunto.
+- Calendário, histórico, estatísticas, provas e backup JSON.
+- No Android, navegação por menu lateral e rotação conforme a orientação do aparelho.
+- No desktop, janela Electron com opção de continuar na bandeja do sistema.
 
 ## Estrutura do projeto
 
 ```text
 crono-estudos/
 ├── www/                       # Código web compartilhado (navegador, Electron, Capacitor)
-│   ├── index.html             # Shell responsivo SPA (desktop sidebar / mobile bottom nav)
+│   ├── index.html             # Shell responsivo SPA (sidebar desktop / menu lateral móvel)
 │   ├── manifest.json          # Metadados PWA
 │   ├── icons/
 │   │   └── icon.svg           # Ícone vetorial offline
 │   ├── css/
 │   │   ├── base.css           # Tokens do tema escuro, reset e utilitários
 │   │   ├── layout.css         # Navegação responsiva, cards, botões, modais e toasts
-│   │   └── views.css          # Estilos das 5 telas
+│   │   └── views.css          # Estilos das telas responsivas
 │   └── js/
 │       ├── namespace.js       # Estado global compartilhado e helpers (uid, escapeHtml, resolve)
 │       ├── time.js            # Cálculos por timestamp, formatação e regra de truncamento
-│       ├── db.js              # Camada IndexedDB (schema v3: `breaks` + `exams` + backup/restore JSON)
+│       ├── db.js              # Camada IndexedDB (schema v4: pausas, provas, lembretes e backup JSON)
 │       ├── timer.js           # Ciclo de vida de sessões, segmentos e modo Pomodoro opcional
 │       ├── ui.js              # Ícones SVG inline, modais, confirmação e toasts
 │       ├── sound.js           # Alertas sonoros Web Audio offline e notificações
@@ -30,6 +39,7 @@ crono-estudos/
 │           ├── exams.js       # CRUD de provas/vestibulares com contagem regressiva e fixação
 │           ├── calendar.js    # Calendário mensal + histórico detalhado (descansos separados)
 │           ├── stats.js       # Estatísticas em 2 níveis (Matérias → Assuntos)
+│           ├── reminders.js   # Lembretes pessoais vinculados opcionalmente à matéria/assunto
 │           └── settings.js    # Limite máximo de segmento, Pomodoro padrão, som e backup JSON
 ├── electron/
 │   ├── main.js                # Processo principal Electron (splash + janela principal)
@@ -43,6 +53,8 @@ crono-estudos/
 │   ├── icon-foreground.png    # Camada frontal transparente (ícone adaptativo Android)
 │   ├── icon-background.png    # Camada de fundo sólida (#131823)
 │   └── splash.png             # Splash screen 2732x2732 para Android
+├── android/                   # Projeto Capacitor/Gradle, serviço e smoke test nativo
+├── tests/                     # Testes automatizados do Node.js
 ├── capacitor.config.json      # Configuração Capacitor apontando webDir para "www"
 └── package.json               # Configuração electron-builder e scripts Electron/Capacitor
 ```
@@ -62,16 +74,35 @@ crono-estudos/
   - `maxDurationSnapshotMs` (limite vigente no momento do fechamento)
 - **`breaks`**: períodos de descanso do modo Pomodoro (`{ id, sessionId, startTime, endTime, rawDurationMs, durationMs, cycle, skipped, createdAt }`) — salvos separadamente e **excluídos** dos totais de horas, calendário e gráficos de estudo.
 - **`exams`**: provas/vestibulares cadastrados pelo usuário (`{ id, name, date ('YYYY-MM-DD'), createdAt, updatedAt }`, índice `by_date`).
+- **`reminders`**: lembretes para retomar um assunto (`{ id, text, subjectId?, topicId?, subjectNameSnapshot?, topicNameSnapshot?, done, createdAt, updatedAt }`, índice `by_created`). Os nomes salvos preservam o contexto se a matéria ou o assunto for removido depois.
+- **`segments.note`**: anotação opcional do que foi estudado ou ficou em dúvida naquele segmento; `noteUpdatedAt` registra a última edição.
 - **`settings`**: `{ key, value }` (armazena `maxSegmentMs`, padrão **15 horas**, `pomodoro`, padrão **50m estudo / 5m descanso**, e `pinnedExamId` para fixar manualmente uma prova na tela inicial)
 
 ## Como a precisão e o truncamento funcionam
 
 1. Ao iniciar uma sessão, são gravados os timestamps exatos de `session.startTime` e `segment.startTime` no IndexedDB.
-2. O cronômetro exibido na tela apenas calcula `Date.now() - startTime` (não incrementa contadores com `setInterval`), mantendo precisão total mesmo com o app em segundo plano ou fechado e reaberto.
+2. A duração vem da diferença entre timestamps (`Date.now() - startTime`); os intervalos da interface só atualizam o que aparece na tela. Assim, o cálculo não depende de um contador que perde segundos quando o app fica em segundo plano ou é reaberto.
 3. Ao clicar em **Trocar assunto / matéria**, o segmento atual é fechado com o exato timestamp `switchTime` e um novo segmento começa no mesmo `switchTime`, mantendo o cronômetro geral da sessão contínuo.
 4. Ao fechar um segmento (troca ou fim de sessão), se `endTime - startTime` exceder a configuração de **duração máxima de segmento** (padrão 15h, editável em **Ajustes**), `durationMs` é limitado ao máximo configurado, `truncated` é marcado como `true` e o registro exibe o selo visual **Truncado** junto ao tempo bruto.
 
 ## Como executar
+
+### Testes automatizados
+
+Os testes usam o executor nativo do Node.js e não instalam dependências adicionais:
+
+```powershell
+npm.cmd test
+```
+
+O smoke test instrumentado e o APK podem ser compilados com o JDK e SDK configurados:
+
+```powershell
+cd android
+.\gradlew.bat :app:assembleDebugAndroidTest :app:assembleDebug
+```
+
+Com um dispositivo conectado e autorizado por USB, execute `.\gradlew.bat :app:connectedDebugAndroidTest` dentro de `android/` para instalar o teste, abrir a Activity e rodar o smoke test no aparelho.
 
 ### 1. No navegador
 Abra [www/index.html](www/index.html) diretamente ou sirva a pasta `www/` com qualquer servidor estático local.
@@ -80,20 +111,20 @@ Abra [www/index.html](www/index.html) diretamente ou sirva a pasta `www/` com qu
 
 **Pré-requisito:** Node.js LTS instalado.
 
-```bash
-npm install --save-dev electron electron-builder
+```powershell
+npm.cmd ci
 ```
 
 Testar o app desktop (com splash screen e ícone próprio):
 
-```bash
-npm run electron:start
+```powershell
+npm.cmd run electron:start
 ```
 
 Gerar o instalador `.exe` (NSIS x64):
 
-```bash
-npm run electron:build:win
+```powershell
+npm.cmd run electron:build:win
 ```
 
 O instalador será gerado em:
@@ -114,38 +145,37 @@ No desktop, clicar no **X** oculta o CronoEstudos na bandeja do sistema perto do
 
 ### 3. Empacotar para Android (.apk) com Capacitor
 
-**Pré-requisitos:** Node.js LTS, Android Studio (com Android SDK) e Java JDK 17+.
+**Pré-requisitos:** Node.js LTS, Android Studio com **Android SDK Platform 37** e Java JDK 21+. O APK é compatível com Android 8.0 (API 26) ou superior.
 
-Instalar os pacotes do Capacitor (e o plugin de splash screen):
+Instalar as dependências registradas no `package-lock.json`:
 
-```bash
-npm install @capacitor/core @capacitor/android @capacitor/splash-screen
-npm install --save-dev @capacitor/cli @capacitor/assets
+```powershell
+npm.cmd ci
 ```
 
 Adicionar a plataforma Android (apenas na primeira vez):
 
-```bash
-npm run cap:add:android
+```powershell
+npm.cmd run cap:add:android
 ```
 
 Gerar os ícones (incluindo adaptativos) e a splash screen a partir da pasta `resources/`:
 
-```bash
-npm run assets:android
+```powershell
+npm.cmd run assets:android
 ```
 
 Sincronizar o código web de `www/` para o projeto Android:
 
-```bash
-npm run cap:sync
+```powershell
+npm.cmd run cap:sync
 ```
 
 Gerar o APK:
-- **Pelo Android Studio (mais fácil):** execute `npm run cap:android` e depois clique em **Build → Build Bundle(s) / APK(s) → Build APK(s)**.
+- **Pelo Android Studio (mais fácil):** execute `npm.cmd run cap:android` e depois clique em **Build → Build Bundle(s) / APK(s) → Build APK(s)**.
 - **Pela linha de comando (Gradle):**
 
-```bash
+```powershell
 cd android
 .\gradlew.bat assembleDebug
 ```
@@ -156,11 +186,13 @@ O APK de instalação será salvo em:
 android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
-*(Sempre que editar arquivos dentro de `www/`, rode `npm run cap:sync` antes de gerar um novo APK.)*
+No Android, o cabeçalho e o conteúdo ocupam linhas separadas. A navegação fica no menu lateral aberto pelo botão de três linhas; a Activity acompanha a orientação definida pelo aparelho, permitindo girar para paisagem.
+
+*(Sempre que editar arquivos dentro de `www/`, rode `npm.cmd run cap:sync` antes de gerar um novo APK.)*
 
 ## Sincronização Firebase (desktop e celular)
 
-O Firebase é opcional: sem login, o CronoEstudos continua usando apenas o IndexedDB local. Com login, matérias, assuntos, sessões, segmentos e pausas são sincronizados pela conta; histórico, calendário e estatísticas são reconstruídos a partir do cache local. A sincronização tenta ocorrer ao entrar, a cada 30 segundos e quando a conexão volta.
+O Firebase é opcional: sem login, o CronoEstudos continua usando apenas o IndexedDB local. O SDK é carregado quando Ajustes é aberto. Com login, matérias, assuntos, sessões, segmentos, pausas e lembretes são sincronizados pela conta; histórico, calendário e estatísticas são reconstruídos a partir do cache local. A sincronização tenta ocorrer ao entrar, a cada 30 segundos e quando a conexão volta.
 
 ### Configurar o Firebase
 

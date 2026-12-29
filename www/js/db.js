@@ -3,7 +3,7 @@
  * Camada de persistência usando IndexedDB (armazenamento local estruturado).
  * Compatível com navegadores modernos, Electron e Capacitor WebView (Android/iOS).
  *
- * Schema v3:
+ * Schema v4:
  *  - subjects: { id, name, color, createdAt, updatedAt }
  *  - topics:   { id, subjectId, name, createdAt, updatedAt }  (índice: by_subject)
  *  - sessions: {
@@ -18,20 +18,21 @@
  *      id, sessionId, subjectId, topicId,
  *      subjectNameSnapshot, subjectColorSnapshot, topicNameSnapshot,
  *      startTime, endTime, rawDurationMs, durationMs,
- *      truncated, maxDurationSnapshotMs, pomodoroCycle?
+ *      truncated, maxDurationSnapshotMs, pomodoroCycle?, note?, noteUpdatedAt?
  *    } (índices: by_session, by_subject, by_topic, by_start)
  *  - breaks:   {
  *      id, sessionId, startTime, endTime, rawDurationMs, durationMs,
  *      cycle, skipped?, createdAt
  *    } (índices: by_session, by_start) — NÃO entra em totais/gráficos de estudo!
  *  - exams:    { id, name, date ('YYYY-MM-DD'), createdAt, updatedAt } (índice: by_date)
+ *  - reminders: { id, text, subjectId?, topicId?, done, createdAt, updatedAt } (índice: by_created)
  *  - settings: { key, value } (maxSegmentMs, pomodoro, pinnedExamId)
  */
 (function (StudyApp) {
   'use strict';
 
   const DB_NAME = 'crono_estudos_db';
-  const DB_VERSION = 3;
+  const DB_VERSION = 4;
 
   let dbInstance = null;
 
@@ -81,6 +82,11 @@
         if (!db.objectStoreNames.contains('exams')) {
           const examStore = db.createObjectStore('exams', { keyPath: 'id' });
           examStore.createIndex('by_date', 'date', { unique: false });
+        }
+
+        if (!db.objectStoreNames.contains('reminders')) {
+          const reminderStore = db.createObjectStore('reminders', { keyPath: 'id' });
+          reminderStore.createIndex('by_created', 'createdAt', { unique: false });
         }
 
         if (!db.objectStoreNames.contains('settings')) {
@@ -169,13 +175,14 @@
 
   /** Carrega todos os dados para o estado em memória. */
   async function loadAllIntoState() {
-    const [subjects, topics, sessions, segments, breaks, exams, settingsRows] = await Promise.all([
+    const [subjects, topics, sessions, segments, breaks, exams, reminders, settingsRows] = await Promise.all([
       getAll('subjects'),
       getAll('topics'),
       getAll('sessions'),
       getAll('segments'),
       getAll('breaks'),
       getAll('exams'),
+      getAll('reminders'),
       getAll('settings')
     ]);
 
@@ -187,6 +194,7 @@
     StudyApp.state.exams = [...exams].sort((a, b) =>
       String(a.date || '').localeCompare(String(b.date || ''))
     );
+    StudyApp.state.reminders = [...reminders].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 
     const settingsMap = new Map(settingsRows.map((row) => [row.key, row.value]));
     const savedMax = Number(settingsMap.get('maxSegmentMs'));
@@ -393,6 +401,31 @@
     }
   }
 
+  async function saveReminder(reminder) {
+    await put('reminders', reminder);
+    const idx = StudyApp.state.reminders.findIndex((item) => item.id === reminder.id);
+    if (idx >= 0) StudyApp.state.reminders[idx] = reminder;
+    else StudyApp.state.reminders.push(reminder);
+    StudyApp.state.reminders.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    return reminder;
+  }
+
+  async function deleteReminder(reminderId) {
+    await remove('reminders', reminderId);
+    StudyApp.state.reminders = StudyApp.state.reminders.filter((item) => item.id !== reminderId);
+  }
+
+  async function saveSegmentNote(segmentId, note) {
+    const segment = StudyApp.state.segments.find((item) => item.id === segmentId);
+    if (!segment) return null;
+    const updated = { ...segment, note: String(note || '').trim(), noteUpdatedAt: Date.now() };
+    await put('segments', updated);
+    const idx = StudyApp.state.segments.findIndex((item) => item.id === segmentId);
+    if (idx >= 0) StudyApp.state.segments[idx] = updated;
+    if (StudyApp.state.activeSegment && StudyApp.state.activeSegment.id === segmentId) StudyApp.state.activeSegment = updated;
+    return updated;
+  }
+
   // ---------- Configurações ----------
   async function setSetting(key, value) {
     await put('settings', { key, value });
@@ -412,20 +445,21 @@
 
   // ---------- Backup JSON (Exportar / Importar / Limpar) ----------
   async function exportBackup() {
-    const [subjects, topics, sessions, segments, breaks, exams, settings] = await Promise.all([
+    const [subjects, topics, sessions, segments, breaks, exams, reminders, settings] = await Promise.all([
       getAll('subjects'),
       getAll('topics'),
       getAll('sessions'),
       getAll('segments'),
       getAll('breaks'),
       getAll('exams'),
+      getAll('reminders'),
       getAll('settings')
     ]);
     return {
       app: 'CronoEstudos',
       schemaVersion: DB_VERSION,
       exportedAt: new Date().toISOString(),
-      data: { subjects, topics, sessions, segments, breaks, exams, settings }
+      data: { subjects, topics, sessions, segments, breaks, exams, reminders, settings }
     };
   }
 
@@ -433,7 +467,7 @@
     if (!payload || typeof payload !== 'object' || !payload.data) {
       throw new Error('Arquivo de backup inválido.');
     }
-    const { subjects, topics, sessions, segments, breaks, exams, settings } = payload.data;
+    const { subjects, topics, sessions, segments, breaks, exams, reminders, settings } = payload.data;
     if (
       !Array.isArray(subjects) ||
       !Array.isArray(topics) ||
@@ -443,7 +477,7 @@
       throw new Error('Estrutura de dados do backup incompleta.');
     }
 
-    const stores = ['subjects', 'topics', 'sessions', 'segments', 'breaks', 'exams', 'settings'];
+    const stores = ['subjects', 'topics', 'sessions', 'segments', 'breaks', 'exams', 'reminders', 'settings'];
     await withStores(stores, 'readwrite', (tx) => {
       stores.forEach((name) => {
         tx.objectStore(name).clear();
@@ -458,6 +492,9 @@
       if (Array.isArray(exams)) {
         exams.forEach((item) => item && item.id && tx.objectStore('exams').put(item));
       }
+      if (Array.isArray(reminders)) {
+        reminders.forEach((item) => item && item.id && tx.objectStore('reminders').put(item));
+      }
       if (Array.isArray(settings)) {
         settings.forEach((item) => item && item.key && tx.objectStore('settings').put(item));
       }
@@ -467,7 +504,7 @@
   }
 
   async function clearAllData() {
-    const stores = ['subjects', 'topics', 'sessions', 'segments', 'breaks', 'exams', 'settings'];
+    const stores = ['subjects', 'topics', 'sessions', 'segments', 'breaks', 'exams', 'reminders', 'settings'];
     await withStores(stores, 'readwrite', (tx) => {
       stores.forEach((name) => {
         tx.objectStore(name).clear();
@@ -479,6 +516,7 @@
     StudyApp.state.segments = [];
     StudyApp.state.breaks = [];
     StudyApp.state.exams = [];
+    StudyApp.state.reminders = [];
     StudyApp.state.settings.maxSegmentMs = StudyApp.DEFAULT_MAX_SEGMENT_MS;
     StudyApp.state.settings.pomodoro = { ...StudyApp.DEFAULT_POMODORO };
     StudyApp.state.settings.pinnedExamId = null;
@@ -505,6 +543,9 @@
     deleteSegment,
     saveExam,
     deleteExam,
+    saveReminder,
+    deleteReminder,
+    saveSegmentNote,
     setSetting,
     exportBackup,
     importBackup,

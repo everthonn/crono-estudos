@@ -45,6 +45,7 @@
     segments: [],
     breaks: [],
     exams: [],
+    reminders: [],
     settings: {
       maxSegmentMs: StudyApp.DEFAULT_MAX_SEGMENT_MS,
       pomodoro: { ...StudyApp.DEFAULT_POMODORO },

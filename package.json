@@ -6,6 +6,7 @@
   "main": "electron/main.js",
   "private": true,
   "scripts": {
+    "test": "node --test",
     "electron:start": "electron .",
     "electron:build:win": "electron-builder --win nsis",
     "version:patch": "node scripts/bump-version.js patch",

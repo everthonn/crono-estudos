@@ -51,6 +51,7 @@
         : '';
 
     return `
+      <div class="segment-note-wrap">
       <div class="segment-row ${isLive ? 'is-live' : ''} ${isTrunc ? 'is-truncated' : ''}">
         <div class="segment-left">
           <div class="segment-color-bar" style="background:${esc(sub.color)}"></div>
@@ -77,7 +78,27 @@
           </div>
         </div>
       </div>
+      <details class="segment-note-editor" ${segment.note ? 'open' : ''}>
+        <summary>${segment.note ? 'Ver / editar anotação' : 'Adicionar anotação do estudo'}</summary>
+        <textarea class="input segment-note-input" data-segment-note="${StudyApp.escapeHtml(segment.id)}" maxlength="2000" placeholder="O que você estudou? O que ficou em dúvida?">${StudyApp.escapeHtml(segment.note || '')}</textarea>
+        <div class="segment-note-actions"><button type="button" class="btn btn-secondary btn-sm" data-save-segment-note="${StudyApp.escapeHtml(segment.id)}">Salvar anotação</button></div>
+      </details>
+      </div>
     `;
+  }
+
+  function bindSegmentNoteEditors(container) {
+    container.querySelectorAll('[data-save-segment-note]').forEach((button) => {
+      button.addEventListener('click', async () => {
+        const id = button.dataset.saveSegmentNote;
+        const input = container.querySelector(`[data-segment-note="${id}"]`);
+        if (!input) return;
+        await StudyApp.db.saveSegmentNote(id, input.value);
+        StudyApp.ui.toast('Anotação salva no histórico do assunto.', 'success');
+        const summary = input.closest('details')?.querySelector('summary');
+        if (summary) summary.textContent = input.value.trim() ? 'Ver / editar anotação' : 'Adicionar anotação do estudo';
+      });
+    });
   }
 
   function renderBreakRow(brk, isLive, liveMetrics) {
@@ -429,6 +450,8 @@
         </section>
       `;
 
+      bindSegmentNoteEditors(container);
+
       const floatingBtn = container.querySelector('#btn-floating-timer');
       if (floatingBtn) floatingBtn.addEventListener('click', () => {
         if (window.cronoDesktop && window.cronoDesktop.floatingTimer) {
@@ -541,6 +564,7 @@
       .filter((s) => s.endTime != null)
       .sort((a, b) => b.startTime - a.startTime)
       .slice(0, 6);
+    const pendingReminders = (StudyApp.state.reminders || []).filter((item) => !item.done).slice(0, 3);
 
     container.innerHTML = `
       <div class="view-header">
@@ -551,6 +575,18 @@
       </div>
 
       ${renderFeaturedExamBanner()}
+
+      ${pendingReminders.length ? `
+        <section class="card study-reminders-card">
+          <div class="card-header"><h2 class="card-title">Para lembrar na próxima sessão</h2><button type="button" class="btn btn-ghost btn-sm" id="btn-go-reminders">Ver todos</button></div>
+          <div class="study-reminder-list">${pendingReminders.map((item) => {
+            const subject = StudyApp.state.subjects.find((entry) => entry.id === item.subjectId);
+            const topic = StudyApp.state.topics.find((entry) => entry.id === item.topicId);
+            const context = [subject ? subject.name : item.subjectNameSnapshot, topic ? topic.name : item.topicNameSnapshot].filter(Boolean).join(' · ');
+            return `<div class="study-reminder-item"><span>${esc(item.text)}</span>${context ? `<small>${esc(context)}</small>` : ''}</div>`;
+          }).join('')}</div>
+        </section>
+      ` : ''}
 
       <div class="kpi-grid">
         <div class="kpi-card">
@@ -690,6 +726,8 @@
       }
     `;
 
+    bindSegmentNoteEditors(container);
+
     const emptyCreate = container.querySelector('#btn-empty-create-subject');
     if (emptyCreate) {
       emptyCreate.addEventListener('click', () => {
@@ -707,6 +745,9 @@
 
     const goCalendar = container.querySelector('#btn-go-calendar');
     if (goCalendar) goCalendar.addEventListener('click', () => StudyApp.navigate('calendar'));
+
+    const goReminders = container.querySelector('#btn-go-reminders');
+    if (goReminders) goReminders.addEventListener('click', () => StudyApp.navigate('reminders'));
 
     const featuredExamBtn = container.querySelector('#btn-featured-exam');
     if (featuredExamBtn) featuredExamBtn.addEventListener('click', () => StudyApp.navigate('exams'));

@@ -3,6 +3,7 @@ dist/
 android/app/build/
 android/.gradle/
 android/build/
+.gradle-user-home/
 android/local.properties
 *.apk
 

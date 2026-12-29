@@ -221,6 +221,7 @@
                                   seg.endTime
                                 )}
                               </div>
+                              ${seg.note ? `<p class="calendar-segment-note">${esc(seg.note)}</p>` : ''}
                             </div>
                           </div>
                           <div class="segment-right">

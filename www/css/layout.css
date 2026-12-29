@@ -5,6 +5,7 @@
 
 .app-shell {
   display: flex;
+  flex-direction: column;
   min-height: 100vh;
   min-height: 100dvh;
 }
@@ -148,6 +149,8 @@
 
 /* ---------- Mobile Topbar & Bottom Nav ---------- */
 .mobile-topbar {
+  flex: 0 0 auto;
+  width: 100%;
   position: sticky;
   top: 0;
   z-index: 25;
@@ -206,7 +209,7 @@
   -webkit-backdrop-filter: blur(16px);
   border-top: 1px solid var(--border-subtle);
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
+  grid-template-columns: repeat(7, 1fr);
 }
 
 .bottom-nav-item {
@@ -847,5 +850,163 @@
     right: 24px;
     transform: none;
     align-items: flex-end;
+  }
+}
+
+/* Em celulares em retrato, mantenha a navegação móvel mesmo quando a WebView
+   reportar uma largura CSS maior que a largura física do aparelho. */
+@media (pointer: coarse) and (orientation: portrait) {
+  .sidebar {
+    display: none;
+  }
+
+  .mobile-topbar {
+    display: flex;
+  }
+
+  .bottom-nav {
+    display: grid;
+  }
+
+  .main-area {
+    margin-left: 0;
+    width: 100%;
+  }
+
+  .view-container {
+    width: 100%;
+    max-width: 100%;
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+}
+
+/* O topo precisa ocupar uma linha inteira acima do conteúdo em telas móveis. */
+.mobile-topbar {
+  flex: 0 0 auto;
+  width: 100%;
+}
+
+.bottom-nav {
+  display: none !important;
+}
+
+.main-area {
+  margin-left: 0;
+  width: 100%;
+}
+
+.view-container {
+  width: 100%;
+  max-width: 100%;
+  padding-bottom: calc(28px + env(safe-area-inset-bottom));
+}
+
+.mobile-menu-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  color: var(--text-primary);
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-subtle);
+}
+
+.mobile-menu-button svg {
+  width: 22px;
+  height: 22px;
+}
+
+.mobile-brand {
+  min-width: 0;
+  margin-right: auto;
+  font-size: 15px;
+}
+
+.mobile-brand span {
+  white-space: nowrap;
+}
+
+.mobile-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  display: flex;
+  background: rgba(5, 7, 12, 0.66);
+  animation: fadeIn 0.16s ease;
+}
+
+.mobile-drawer-backdrop[hidden] {
+  display: none;
+}
+
+.mobile-drawer {
+  width: min(86vw, 320px);
+  height: 100%;
+  padding: calc(12px + env(safe-area-inset-top)) 14px calc(14px + env(safe-area-inset-bottom));
+  overflow-y: auto;
+  background: var(--bg-sidebar);
+  border-right: 1px solid var(--border-default);
+  box-shadow: var(--shadow-lg);
+  animation: drawerSlideIn 0.2s ease;
+}
+
+.mobile-drawer-header {
+  min-height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 18px;
+  padding: 0 2px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.mobile-drawer-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 700;
+}
+
+.mobile-drawer-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.mobile-drawer-nav .nav-item {
+  min-height: 48px;
+  font-size: 15px;
+}
+
+@keyframes drawerSlideIn {
+  from { transform: translateX(-18px); opacity: 0.8; }
+  to { transform: translateX(0); opacity: 1; }
+}
+
+@media (min-width: 860px) {
+  .app-shell {
+    flex-direction: row;
+  }
+
+  .mobile-topbar {
+    width: auto;
+  }
+
+  .main-area {
+    margin-left: var(--sidebar-width);
+    width: auto;
+  }
+
+  .view-container {
+    padding-bottom: 44px;
+  }
+
+  .mobile-drawer-backdrop {
+    display: none !important;
   }
 }

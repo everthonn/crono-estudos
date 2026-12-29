@@ -32,12 +32,30 @@
 
     <!-- Topbar Mobile -->
     <header class="mobile-topbar">
+      <button type="button" class="mobile-menu-button" id="mobile-menu-button" aria-label="Abrir menu de navegação" aria-controls="mobile-drawer-backdrop" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
+      </button>
       <div class="mobile-brand">
         <img src="./icons/icon.svg" alt="" class="brand-icon" width="28" height="28" style="width:28px;height:28px;" />
         <span>CronoEstudos</span>
       </div>
       <div id="mobile-live-slot"></div>
     </header>
+
+    <div class="mobile-drawer-backdrop" id="mobile-drawer-backdrop" hidden>
+      <aside class="mobile-drawer" id="mobile-drawer" role="dialog" aria-modal="true" aria-label="Navegação do CronoEstudos">
+        <div class="mobile-drawer-header">
+          <div class="mobile-drawer-brand">
+            <img src="./icons/icon.svg" alt="" class="brand-icon" width="34" height="34" />
+            <span>CronoEstudos</span>
+          </div>
+          <button type="button" class="mobile-menu-button" id="mobile-menu-close" aria-label="Fechar menu">
+            <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m18 6-12 12M6 6l12 12" /></svg>
+          </button>
+        </div>
+        <nav class="mobile-drawer-nav" id="mobile-drawer-nav" aria-label="Telas do aplicativo"></nav>
+      </aside>
+    </div>
 
     <!-- Área Principal da SPA -->
     <main class="main-area">
@@ -48,8 +66,6 @@
       </div>
     </main>
 
-    <!-- Bottom Nav Mobile -->
-    <nav class="bottom-nav" id="bottom-nav" aria-label="Navegação inferior"></nav>
   </div>
 
   <!-- Camadas Globais: Modais e Toasts -->
@@ -61,9 +77,6 @@
   <script defer src="./js/time.js"></script>
   <script defer src="./js/curriculum.js"></script>
   <script defer src="./js/db.js"></script>
-  <script defer src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
-  <script defer src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
-  <script defer src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
   <script defer src="./js/firebase-sync.js"></script>
   <script defer src="./js/timer.js"></script>
   <script defer src="./js/ui.js"></script>
@@ -74,6 +87,7 @@
   <script defer src="./js/views/exams.js"></script>
   <script defer src="./js/views/calendar.js"></script>
   <script defer src="./js/views/stats.js"></script>
+  <script defer src="./js/views/reminders.js"></script>
   <script defer src="./js/views/settings.js"></script>
   <script defer src="./js/app.js"></script>
 </body>

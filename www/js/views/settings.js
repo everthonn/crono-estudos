@@ -221,7 +221,7 @@
       </div>
     `;
 
-    try { StudyApp.cloud.initialize(); } catch (err) { console.warn(err.message); }
+    StudyApp.cloud.initialize().catch((err) => console.warn(err.message));
     const authForm = container.querySelector('#cloud-auth-form');
     if (authForm) {
       const email = container.querySelector('#cloud-email');

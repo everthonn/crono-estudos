@@ -14,12 +14,14 @@
     { id: 'exams', label: 'Provas', icon: 'flag' },
     { id: 'calendar', label: 'Calendário', icon: 'calendar' },
     { id: 'stats', label: 'Estatísticas', shortLabel: 'Gráficos', icon: 'chart' },
+    { id: 'reminders', label: 'Lembretes', icon: 'flag' },
     { id: 'settings', label: 'Ajustes', icon: 'settings' }
   ];
 
   let tickTimerId = null;
   let androidNotificationActive = false;
   let androidNotificationUnavailable = false;
+  let lastAndroidNotificationPayload = null;
 
   function formatMiniCountdown(ms) {
     const totalSeconds = Math.max(0, Math.ceil(ms / StudyApp.time.MS_SEC));
@@ -29,37 +31,66 @@
     return `${pad(minutes)}:${pad(seconds)}`;
   }
 
-  /** Constrói os links de navegação na sidebar (desktop) e bottom nav (mobile). */
+  /** Constrói os links de navegação na sidebar desktop e no menu móvel. */
   function buildNavigation() {
     const ICONS = StudyApp.ui.ICONS;
     const sidebarNav = document.getElementById('sidebar-nav');
-    const bottomNav = document.getElementById('bottom-nav');
+    const mobileDrawerNav = document.getElementById('mobile-drawer-nav');
 
-    if (sidebarNav) {
-      sidebarNav.innerHTML = NAV_ITEMS.map(
-        (item) => `
-          <button type="button" class="nav-item" data-nav="${item.id}">
-            ${ICONS[item.icon]}
-            <span>${item.label}</span>
-          </button>
-        `
-      ).join('');
-    }
-
-    if (bottomNav) {
-      bottomNav.innerHTML = NAV_ITEMS.map(
-        (item) => `
-          <button type="button" class="bottom-nav-item" data-nav="${item.id}">
-            ${ICONS[item.icon]}
-            <span>${item.shortLabel || item.label}</span>
-          </button>
-        `
-      ).join('');
-    }
+    const markup = NAV_ITEMS.map(
+      (item) => `
+        <button type="button" class="nav-item" data-nav="${item.id}">
+          ${ICONS[item.icon]}
+          <span>${item.label}</span>
+        </button>
+      `
+    ).join('');
+    if (sidebarNav) sidebarNav.innerHTML = markup;
+    if (mobileDrawerNav) mobileDrawerNav.innerHTML = markup;
 
     document.querySelectorAll('[data-nav]').forEach((btn) => {
-      btn.addEventListener('click', () => navigate(btn.dataset.nav));
+      btn.addEventListener('click', () => {
+        navigate(btn.dataset.nav);
+        closeMobileDrawer();
+      });
     });
+
+    const menuButton = document.getElementById('mobile-menu-button');
+    const closeButton = document.getElementById('mobile-menu-close');
+    const drawerBackdrop = document.getElementById('mobile-drawer-backdrop');
+    if (menuButton && closeButton && drawerBackdrop) {
+      menuButton.addEventListener('click', openMobileDrawer);
+      closeButton.addEventListener('click', closeMobileDrawer);
+      drawerBackdrop.addEventListener('click', (event) => {
+        if (event.target === drawerBackdrop) closeMobileDrawer();
+      });
+      document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && !drawerBackdrop.hidden) closeMobileDrawer();
+      });
+    }
+  }
+
+  function openMobileDrawer() {
+    const backdrop = document.getElementById('mobile-drawer-backdrop');
+    const menuButton = document.getElementById('mobile-menu-button');
+    if (!backdrop || !menuButton) return;
+    backdrop.hidden = false;
+    menuButton.setAttribute('aria-expanded', 'true');
+    menuButton.setAttribute('aria-label', 'Fechar menu de navegação');
+    const firstItem = backdrop.querySelector('[data-nav]');
+    if (firstItem) firstItem.focus();
+  }
+
+  function closeMobileDrawer() {
+    const backdrop = document.getElementById('mobile-drawer-backdrop');
+    const menuButton = document.getElementById('mobile-menu-button');
+    if (!backdrop || backdrop.hidden) return;
+    backdrop.hidden = true;
+    if (menuButton) {
+      menuButton.setAttribute('aria-expanded', 'false');
+      menuButton.setAttribute('aria-label', 'Abrir menu de navegação');
+      menuButton.focus();
+    }
   }
 
   /** Destaca o item ativo nos menus. */
@@ -159,16 +190,22 @@
         const last = entries[entries.length - 1];
         const partialMs = session.paused && last ? last.durationMs || 0 : (isBreak ? live.activeBreakElapsedMs : live.segmentCountedMs);
         const payload = { total: StudyApp.time.formatClock(live.sessionTotalCountedMs), partial: StudyApp.time.formatClock(partialMs), paused: Boolean(session.paused), isBreak };
-        const method = androidNotificationActive ? 'update' : 'start';
-        androidNotificationActive = true;
-        notificationPlugin[method](payload).catch((error) => {
-          androidNotificationActive = false;
-          androidNotificationUnavailable = true;
+        const payloadKey = JSON.stringify(payload);
+        if (!androidNotificationActive || payloadKey !== lastAndroidNotificationPayload) {
+          const method = androidNotificationActive ? 'update' : 'start';
+          androidNotificationActive = true;
+          lastAndroidNotificationPayload = payloadKey;
+          notificationPlugin[method](payload).catch((error) => {
+            androidNotificationActive = false;
+            lastAndroidNotificationPayload = null;
+            androidNotificationUnavailable = true;
           console.warn('Notificação do cronômetro indisponível:', error);
-        });
+          });
+        }
       } else if (androidNotificationActive) {
         notificationPlugin.stop().catch(() => {});
         androidNotificationActive = false;
+        lastAndroidNotificationPayload = null;
       }
     }
     if (!live) androidNotificationUnavailable = false;
