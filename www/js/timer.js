@@ -260,7 +260,7 @@
   async function performSingleTransition(transitionTime, opts) {
     const options = opts || {};
     const activeSession = StudyApp.state.activeSession;
-    if (!activeSession || !activeSession.pomodoro || !activeSession.pomodoro.enabled) {
+    if (!activeSession || activeSession.paused || !activeSession.pomodoro || !activeSession.pomodoro.enabled) {
       return null;
     }
 
@@ -418,7 +418,7 @@
       return null;
     }
 
-    const currentNow = typeof now === 'number' ? now : Date.now();
+    const currentNow = activeSession.paused ? activeSession.pausedAt : (typeof now === 'number' ? now : Date.now());
     const pomo = activeSession.pomodoro;
     if (currentNow < pomo.phaseEndTime) return null;
 
@@ -531,6 +531,65 @@
     return { closedSession, closedSegment, closedBreak };
   }
 
+  async function pauseSession() {
+    const session = StudyApp.state.activeSession;
+    if (!session || session.paused) return;
+    const now = Date.now();
+    let seg = null;
+    let brk = null;
+    if (StudyApp.state.activeSegment) {
+      const active = StudyApp.state.activeSegment;
+      seg = { ...active, endTime: now, ...StudyApp.time.computeSegmentDuration(active.startTime, now, StudyApp.state.settings.maxSegmentMs) };
+    }
+    if (StudyApp.state.activeBreak) {
+      const active = StudyApp.state.activeBreak;
+      const raw = Math.max(0, now - active.startTime);
+      const cap = session.pomodoro ? Math.max(session.pomodoro.breakMs, StudyApp.state.settings.maxSegmentMs) : StudyApp.state.settings.maxSegmentMs;
+      brk = { ...active, endTime: now, rawDurationMs: raw, durationMs: Math.min(raw, cap), skipped: false };
+    }
+    const updated = { ...session, paused: true, pausedAt: now };
+    await StudyApp.db.withStores(['sessions', 'segments', 'breaks'], 'readwrite', (tx) => {
+      tx.objectStore('sessions').put(updated);
+      if (seg) tx.objectStore('segments').put(seg);
+      if (brk) tx.objectStore('breaks').put(brk);
+    });
+    if (seg) StudyApp.state.segments.push(seg);
+    if (brk) StudyApp.state.breaks.push(brk);
+    StudyApp.state.activeSession = updated;
+    StudyApp.state.activeSegment = null;
+    StudyApp.state.activeBreak = null;
+  }
+
+  async function resumeSession() {
+    const session = StudyApp.state.activeSession;
+    if (!session || !session.paused) return;
+    const now = Date.now();
+    const updated = { ...session, paused: false, pausedAt: null };
+    let segment = null;
+    let brk = null;
+    if (updated.pomodoro && updated.pomodoro.phase === 'break') {
+      updated.pomodoro = { ...updated.pomodoro, phaseStartTime: now, phaseEndTime: now + updated.pomodoro.breakMs };
+      brk = buildOpenBreak(session.id, now, updated.pomodoro.cycle);
+    } else {
+      if (updated.pomodoro) updated.pomodoro = { ...updated.pomodoro, phaseStartTime: now, phaseEndTime: now + updated.pomodoro.studyMs };
+      const last = StudyApp.state.segments.filter((s) => s.sessionId === session.id).sort((a, b) => b.startTime - a.startTime)[0];
+      const pair = last && resolvePair(last.subjectId, last.topicId);
+      const subject = pair ? pair.subject : { id: last.subjectId, name: last.subjectNameSnapshot, color: last.subjectColorSnapshot };
+      const topic = pair ? pair.topic : { id: last.topicId, name: last.topicNameSnapshot };
+      segment = buildOpenSegment(session.id, subject, topic, now, updated.pomodoro && updated.pomodoro.cycle);
+    }
+    await StudyApp.db.withStores(['sessions', 'segments', 'breaks'], 'readwrite', (tx) => {
+      tx.objectStore('sessions').put(updated);
+      if (segment) tx.objectStore('segments').put(segment);
+      if (brk) tx.objectStore('breaks').put(brk);
+    });
+    StudyApp.state.activeSession = updated;
+    StudyApp.state.activeSegment = segment;
+    StudyApp.state.activeBreak = brk;
+    if (segment) StudyApp.state.segments.push(segment);
+    if (brk) StudyApp.state.breaks.push(brk);
+  }
+
   /**
    * Calcula os tempos ao vivo da sessão ativa usando Date.now() menos timestamps.
    * Os totais de sessão contabilizam APENAS períodos de estudo (nunca descansos).
@@ -539,9 +598,9 @@
     const activeSession = StudyApp.state.activeSession;
     const activeSegment = StudyApp.state.activeSegment;
     const activeBreak = StudyApp.state.activeBreak;
-    if (!activeSession || (!activeSegment && !activeBreak)) return null;
+    if (!activeSession || (!activeSegment && !activeBreak && !activeSession.paused)) return null;
 
-    const currentNow = typeof now === 'number' ? now : Date.now();
+    const currentNow = activeSession.paused ? activeSession.pausedAt : (typeof now === 'number' ? now : Date.now());
     const maxMs = StudyApp.state.settings.maxSegmentMs;
 
     const closedSegments = StudyApp.state.segments.filter(
@@ -612,7 +671,7 @@
       segmentCountedMs: segCalc.durationMs,
       segmentTruncated: segCalc.truncated,
       maxSegmentMs: segCalc.maxDurationSnapshotMs,
-      sessionTotalRawMs: closedSumMs + segCalc.rawDurationMs,
+    sessionTotalRawMs: closedSumMs + segCalc.rawDurationMs,
       sessionTotalCountedMs: closedSumMs + segCalc.durationMs,
       pomodoro: pomodoroMetrics
     };
@@ -636,6 +695,8 @@
     startSession,
     switchSegment,
     stopSession,
+    pauseSession,
+    resumeSession,
     advancePomodoroIfNeeded,
     skipPomodoroPhase,
     getLiveMetrics,

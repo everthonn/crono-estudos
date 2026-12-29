@@ -99,7 +99,7 @@ npm run electron:build:win
 O instalador será gerado em:
 
 ```text
-dist/CronoEstudos-Setup-1.0.3.exe
+dist/CronoEstudos-Setup-1.0.4.exe
 ```
 
 Antes de cada nova publicação, aumente a versão. Para uma correção/atualização pequena:
@@ -108,7 +108,7 @@ Antes de cada nova publicação, aumente a versão. Para uma correção/atualiza
 npm.cmd run version:patch
 ```
 
-Esse comando atualiza `package.json`, `package-lock.json`, o número do instalador Windows e o nome/código de versão Android. Use `npm.cmd run version:minor` para uma nova leva de recursos compatíveis e `npm.cmd run version:major` para uma mudança grande. Depois gere o `.exe` ou sincronize e gere o APK. A versão atual deste projeto é **1.0.3**.
+Esse comando atualiza `package.json`, `package-lock.json`, o número do instalador Windows e o nome/código de versão Android. Use `npm.cmd run version:minor` para uma nova leva de recursos compatíveis e `npm.cmd run version:major` para uma mudança grande. Depois gere o `.exe` ou sincronize e gere o APK. A versão atual deste projeto é **1.0.4**.
 
 No desktop, clicar no **X** oculta o CronoEstudos na bandeja do sistema perto do relógio; o app e o cronômetro continuam ativos. Clique no ícone para reabrir. Para encerrar completamente, clique com o botão direito no ícone e escolha **Sair**. Gere e instale novamente o `.exe` para receber essa mudança.
 

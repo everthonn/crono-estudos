@@ -198,6 +198,8 @@
       typeof savedPinned === 'string' && exams.some((e) => e.id === savedPinned)
         ? savedPinned
         : null;
+    const savedHotkey = settingsMap.get('timerHotkey');
+    StudyApp.state.settings.timerHotkey = typeof savedHotkey === 'string' ? savedHotkey : 'Control+Alt+P';
 
     const savedPomodoro = settingsMap.get('pomodoro');
     if (savedPomodoro && typeof savedPomodoro === 'object') {
@@ -403,6 +405,8 @@
       };
     } else if (key === 'pinnedExamId') {
       StudyApp.state.settings.pinnedExamId = value || null;
+    } else if (key === 'timerHotkey') {
+      StudyApp.state.settings.timerHotkey = value || 'Control+Alt+P';
     }
   }
 

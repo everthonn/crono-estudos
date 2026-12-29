@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>CronoEstudos · Timer</title>
+  <style>
+    *{box-sizing:border-box}body{margin:0;background:#10141d;color:#f5f7fb;font:14px system-ui,Segoe UI,sans-serif;border:1px solid #303849;border-radius:14px;overflow:hidden;-webkit-app-region:drag}.top{height:38px;display:flex;align-items:center;justify-content:space-between;padding:0 12px;color:#aab5c7;font-size:12px}.close{-webkit-app-region:no-drag;border:0;background:transparent;color:#aab5c7;font-size:18px;cursor:pointer}.content{padding:5px 18px 17px}.label{color:#9aa7ba;font-size:11px;text-transform:uppercase;letter-spacing:.08em}.time{font-size:36px;font-weight:700;line-height:1.2;font-variant-numeric:tabular-nums}.sub{margin-top:8px;color:#adb8c9;font-size:12px}.actions{display:flex;gap:8px;margin-top:14px;-webkit-app-region:no-drag}button.action{flex:1;border:0;border-radius:8px;padding:9px;background:#4458d8;color:white;font-weight:600;cursor:pointer}button.action.secondary{background:#273142;color:#e4e9f2}
+  </style>
+</head>
+<body>
+  <div class="top"><span>CRONOESTUDOS · JANELA FLUTUANTE</span><button class="close" id="close" aria-label="Fechar">×</button></div>
+  <main class="content">
+    <div class="label" id="label">Tempo total da sessão</div>
+    <div class="time" id="time">00:00:00</div>
+    <div class="sub" id="other">Parcial: 00:00:00</div>
+    <div class="actions"><button class="action secondary" id="toggle">Mostrar parcial</button><button class="action" id="pause">Pausar</button></div>
+  </main>
+  <script>
+    const timer = window.cronoDesktop.floatingTimer;
+    let data = { total: '00:00:00', partial: '00:00:00', paused: false, break: false };
+    let showingPartial = false;
+    function render() {
+      document.getElementById('label').textContent = showingPartial ? (data.break ? 'Tempo parcial · descanso' : 'Tempo parcial · segmento') : 'Tempo total da sessão';
+      document.getElementById('time').textContent = showingPartial ? data.partial : data.total;
+      document.getElementById('other').textContent = showingPartial ? `Total da sessão: ${data.total}` : `Parcial: ${data.partial}`;
+      document.getElementById('pause').textContent = data.paused ? 'Retomar' : 'Pausar';
+    }
+    timer.onData((next) => { data = next; render(); });
+    document.getElementById('toggle').addEventListener('click', () => { showingPartial = !showingPartial; document.getElementById('toggle').textContent = showingPartial ? 'Mostrar total' : 'Mostrar parcial'; render(); });
+    document.getElementById('pause').addEventListener('click', () => timer.action(data.paused ? 'resume' : 'pause'));
+    document.getElementById('close').addEventListener('click', () => window.close());
+    render();
+  </script>
+</body>
+</html>

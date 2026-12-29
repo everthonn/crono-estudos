@@ -18,6 +18,43 @@
 
   let activePeriod = 'all';
   let drillSubjectId = null;
+  let activeChartType = 'donut';
+
+  function renderChartPanel(items, interactive) {
+    const types = [
+      { id: 'donut', label: 'Rosca' },
+      { id: 'pie', label: 'Pizza' },
+      { id: 'bars', label: 'Barras' }
+    ];
+    let chart;
+    if (activeChartType === 'pie') {
+      chart = StudyApp.charts.renderPie(items, { interactive });
+    } else if (activeChartType === 'bars') {
+      chart = StudyApp.charts.renderBars(items, {
+        clickable: interactive,
+        actionHint: 'Ver assuntos →'
+      });
+    } else {
+      const total = items.reduce((sum, item) => sum + item.value, 0);
+      chart = `<div class="stats-charts-grid">${StudyApp.charts.renderDonut(items, {
+        centerLabel: 'Total',
+        centerValue: StudyApp.time.formatDuration(total),
+        interactive
+      })}${StudyApp.charts.renderBars(items, { clickable: interactive, actionHint: 'Ver assuntos →' })}</div>`;
+    }
+    return `<div class="chart-switcher" role="group" aria-label="Tipo de gráfico">
+      ${types.map((type) => `<button type="button" class="chart-type-btn ${activeChartType === type.id ? 'active' : ''}" data-chart-mode="${type.id}" aria-pressed="${activeChartType === type.id}">${type.label}</button>`).join('')}
+    </div><div class="chart-display ${activeChartType === 'pie' ? 'pie-display' : ''}">${chart}</div>`;
+  }
+
+  function bindChartSwitcher(container) {
+    container.querySelectorAll('[data-chart-mode]').forEach((button) => {
+      button.addEventListener('click', () => {
+        activeChartType = button.dataset.chartMode;
+        render(container);
+      });
+    });
+  }
 
   /** Filtra segmentos fechados de acordo com o período selecionado. */
   function getFilteredSegments() {
@@ -101,6 +138,27 @@
         ...item,
         color: palette[idx % palette.length]
       }));
+  }
+
+  function buildAnalysis(segments) {
+    const daily = new Map();
+    const weekdays = Array.from({ length: 7 }, (_, day) => ({
+      label: ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'][day], value: 0
+    }));
+    segments.forEach((seg) => {
+      const date = new Date(seg.startTime);
+      const key = StudyApp.time.toDateKey(seg.startTime);
+      const item = daily.get(key) || { key, date, value: 0 };
+      item.value += seg.durationMs || 0;
+      daily.set(key, item);
+      weekdays[date.getDay()].value += seg.durationMs || 0;
+    });
+    const days = [...daily.values()].sort((a, b) => a.date - b.date).slice(-14).map((item) => ({
+      ...item,
+      label: item.date.toLocaleDateString('pt-BR'),
+      shortLabel: item.date.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })
+    }));
+    return { days, weekdays };
   }
 
   function renderPeriodFilters() {
@@ -222,14 +280,7 @@
                     <h2 class="card-title">Tempo por assunto</h2>
                     <span class="badge badge-neutral">Nível 2 · Detalhamento</span>
                   </div>
-                  <div class="stats-charts-grid">
-                    ${StudyApp.charts.renderDonut(topicItems, {
-                      centerLabel: 'Total',
-                      centerValue: StudyApp.time.formatDuration(totalMs),
-                      interactive: false
-                    })}
-                    ${StudyApp.charts.renderBars(topicItems, { clickable: false })}
-                  </div>
+                  ${renderChartPanel(topicItems, false)}
                 `
             }
           </section>
@@ -240,6 +291,7 @@
           render(container);
         });
         bindPeriodFilters(container);
+        bindChartSwitcher(container);
         return;
       }
     }
@@ -249,6 +301,7 @@
     const totalMs = subjectItems.reduce((sum, i) => sum + i.value, 0);
     const activeDays = new Set(segments.map((s) => StudyApp.time.toDateKey(s.startTime))).size;
     const truncCount = segments.filter((s) => s.truncated).length;
+    const analysis = buildAnalysis(segments);
 
     container.innerHTML = `
       <div class="view-header">
@@ -297,23 +350,26 @@
                 <h2 class="card-title">Tempo total por matéria</h2>
                 <span class="badge badge-neutral">Nível 1 · Clique para detalhar</span>
               </div>
-              <div class="stats-charts-grid">
-                ${StudyApp.charts.renderDonut(subjectItems, {
-                  centerLabel: 'Total',
-                  centerValue: StudyApp.time.formatDuration(totalMs),
-                  interactive: true
-                })}
-                ${StudyApp.charts.renderBars(subjectItems, {
-                  clickable: true,
-                  actionHint: 'Ver assuntos →'
-                })}
-              </div>
+              ${renderChartPanel(subjectItems, true)}
             `
         }
       </section>
+      ${subjectItems.length ? `
+        <section class="stats-analysis-grid" aria-label="Análises de estudo">
+          <article class="card analysis-card">
+            <div class="card-header"><div><h2 class="card-title">Evolução diária</h2><p class="analysis-subtitle">Tempo estudado por dia, até os últimos 14 dias com registros.</p></div></div>
+            ${analysis.days.length ? StudyApp.charts.renderDailyTrend(analysis.days) : '<p class="empty-text">Sem dados diários no período.</p>'}
+          </article>
+          <article class="card analysis-card">
+            <div class="card-header"><div><h2 class="card-title">Estudo por dia da semana</h2><p class="analysis-subtitle">Total de tempo em cada dia da semana.</p></div></div>
+            ${StudyApp.charts.renderWeekdayBars(analysis.weekdays)}
+          </article>
+        </section>
+      ` : ''}
     `;
 
     bindPeriodFilters(container);
+    bindChartSwitcher(container);
 
     const goStudyBtn = container.querySelector('#btn-stats-go-study');
     if (goStudyBtn) {
@@ -329,7 +385,7 @@
       el.addEventListener('click', () => openSubject(el.dataset.barId));
     });
 
-    container.querySelectorAll('.donut-slice[data-slice-id]').forEach((el) => {
+    container.querySelectorAll('[data-slice-id]').forEach((el) => {
       el.addEventListener('click', () => openSubject(el.dataset.sliceId));
       el.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' || e.key === ' ') {

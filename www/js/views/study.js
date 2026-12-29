@@ -208,7 +208,7 @@
     const maxLimitLabel = StudyApp.time.formatLimit(StudyApp.state.settings.maxSegmentMs);
 
     // ---------- Estado com sessão ativa ----------
-    if (activeSession && (activeSegment || activeBreak)) {
+    if (activeSession) {
       const live = StudyApp.timer.getLiveMetrics();
       const pomo = live.pomodoro;
       const isBreak = Boolean(pomo && pomo.phase === 'break');
@@ -388,7 +388,9 @@
           </div>
 
           <div class="timer-actions">
-            <button type="button" class="btn btn-primary btn-lg" id="btn-switch-segment">
+            ${(window.cronoDesktop || (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform())) ? '<button type="button" class="btn btn-secondary btn-lg" id="btn-floating-timer">▣ Janela flutuante</button>' : ''}
+            <button type="button" class="btn btn-secondary btn-lg" id="btn-pause-session">${activeSession.paused ? '▶ Retomar' : '⏸ Pausar'}</button>
+            <button type="button" class="btn btn-primary btn-lg" id="btn-switch-segment" ${activeSession.paused ? 'disabled' : ''}>
               ${ICONS.swap} ${isBreak ? 'Próximo assunto' : 'Trocar assunto / matéria'}
             </button>
             ${
@@ -426,6 +428,23 @@
           </div>
         </section>
       `;
+
+      const floatingBtn = container.querySelector('#btn-floating-timer');
+      if (floatingBtn) floatingBtn.addEventListener('click', () => {
+        if (window.cronoDesktop && window.cronoDesktop.floatingTimer) {
+          window.cronoDesktop.floatingTimer.open();
+          tick();
+        } else {
+          openMobileFloatingPanel();
+        }
+      });
+
+      container.querySelector('#btn-pause-session').addEventListener('click', async () => {
+        if (activeSession.paused) await StudyApp.timer.resumeSession();
+        else await StudyApp.timer.pauseSession();
+        StudyApp.updateGlobalLiveIndicators();
+        render(container);
+      });
 
       container.querySelector('#btn-switch-segment').addEventListener('click', () => {
         StudyApp.ui.openSwitchSegmentModal(
@@ -837,7 +856,7 @@
 
   /** Atualização leve dos dígitos e do anel Pomodoro a cada tick (sem re-renderizar a tela inteira). */
   function tick() {
-    if (!StudyApp.state.activeSession || (!StudyApp.state.activeSegment && !StudyApp.state.activeBreak)) {
+    if (!StudyApp.state.activeSession || (!StudyApp.state.activeSegment && !StudyApp.state.activeBreak && !StudyApp.state.activeSession.paused)) {
       return;
     }
     const live = StudyApp.timer.getLiveMetrics();
@@ -845,6 +864,12 @@
 
     const pomo = live.pomodoro;
     const isBreak = Boolean(pomo && pomo.phase === 'break');
+    const pausedPartial = StudyApp.state.activeSession.paused
+      ? isBreak
+        ? (StudyApp.timer.getSessionBreaks(StudyApp.state.activeSession.id).slice(-1)[0]?.durationMs || 0)
+        : (StudyApp.timer.getSessionSegments(StudyApp.state.activeSession.id).slice(-1)[0]?.durationMs || 0)
+      : null;
+    const partialMs = pausedPartial == null ? (isBreak ? live.activeBreakElapsedMs : live.segmentCountedMs) : pausedPartial;
 
     const sessionEl = document.getElementById('live-session-clock');
     const segEl = document.getElementById('live-segment-clock');
@@ -899,6 +924,57 @@
         countEl.textContent = formatCountdown(pomo.phaseRemainingMs);
       }
     }
+
+    if (window.cronoDesktop && window.cronoDesktop.floatingTimer) {
+      window.cronoDesktop.floatingTimer.update({
+        total: StudyApp.time.formatClock(live.sessionTotalCountedMs),
+        partial: StudyApp.time.formatClock(partialMs),
+        paused: Boolean(StudyApp.state.activeSession.paused),
+        break: isBreak
+      });
+    }
+    updateMobileFloatingPanel(live);
+  }
+
+  function openMobileFloatingPanel() {
+    let panel = document.getElementById('mobile-floating-timer');
+    if (!panel) {
+      panel = document.createElement('aside');
+      panel.id = 'mobile-floating-timer';
+      panel.style.cssText = 'position:fixed;z-index:9999;right:16px;bottom:88px;width:min(290px,calc(100vw - 32px));padding:16px;border:1px solid #394357;border-radius:16px;background:#111722;color:#f5f7fb;box-shadow:0 12px 40px #0009;font-family:system-ui,sans-serif';
+      panel.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;color:#aab5c7;font-size:11px"><strong>CRONOESTUDOS · TIMER</strong><button type="button" data-close style="border:0;background:none;color:inherit;font-size:22px">×</button></div><div data-label style="margin-top:10px;color:#9aa7ba;font-size:11px;text-transform:uppercase">Tempo total</div><div data-time style="font-size:34px;font-weight:700;font-variant-numeric:tabular-nums">00:00:00</div><div data-other style="font-size:12px;color:#adb8c9"></div><div style="display:flex;gap:8px;margin-top:12px"><button type="button" data-toggle class="btn btn-secondary btn-sm">Mostrar parcial</button><button type="button" data-pause class="btn btn-primary btn-sm">Pausar</button></div>';
+      document.body.appendChild(panel);
+      panel.querySelector('[data-close]').addEventListener('click', () => panel.remove());
+      panel.querySelector('[data-toggle]').addEventListener('click', (event) => {
+        panel.dataset.partial = panel.dataset.partial === 'true' ? 'false' : 'true';
+        event.currentTarget.textContent = panel.dataset.partial === 'true' ? 'Mostrar total' : 'Mostrar parcial';
+        tick();
+      });
+      panel.querySelector('[data-pause]').addEventListener('click', async () => {
+        if (StudyApp.state.activeSession.paused) await StudyApp.timer.resumeSession();
+        else await StudyApp.timer.pauseSession();
+        const root = document.getElementById('view-root');
+        if (StudyApp.state.currentView === 'study' && root) render(root);
+        tick();
+      });
+    }
+    tick();
+  }
+
+  function updateMobileFloatingPanel(live) {
+    const panel = document.getElementById('mobile-floating-timer');
+    if (!panel || !live) return;
+    const isBreak = Boolean(live.pomodoro && live.pomodoro.phase === 'break');
+    const entries = isBreak ? StudyApp.timer.getSessionBreaks(StudyApp.state.activeSession.id) : StudyApp.timer.getSessionSegments(StudyApp.state.activeSession.id);
+    const last = entries[entries.length - 1];
+    const partial = StudyApp.state.activeSession.paused && last
+      ? last.durationMs || 0
+      : isBreak ? live.activeBreakElapsedMs : live.segmentCountedMs;
+    const showingPartial = panel.dataset.partial === 'true';
+    panel.querySelector('[data-label]').textContent = showingPartial ? (isBreak ? 'Tempo parcial · descanso' : 'Tempo parcial · segmento') : 'Tempo total da sessão';
+    panel.querySelector('[data-time]').textContent = StudyApp.time.formatClock(showingPartial ? partial : live.sessionTotalCountedMs);
+    panel.querySelector('[data-other]').textContent = showingPartial ? `Total da sessão: ${StudyApp.time.formatClock(live.sessionTotalCountedMs)}` : `Parcial: ${StudyApp.time.formatClock(partial)}`;
+    panel.querySelector('[data-pause]').textContent = StudyApp.state.activeSession.paused ? 'Retomar' : 'Pausar';
   }
 
   /** Ativa o brilho sutil na próxima renderização após uma troca automática de fase. */
@@ -907,4 +983,18 @@
   }
 
   StudyApp.views.study = { render, tick, markPhaseTransition };
+  StudyApp.updateMobileFloatingPanel = updateMobileFloatingPanel;
+
+  if (window.cronoDesktop && window.cronoDesktop.floatingTimer) {
+    window.cronoDesktop.floatingTimer.onAction(async (action) => {
+      try {
+        if (action === 'pause') await StudyApp.timer.pauseSession();
+        if (action === 'resume') await StudyApp.timer.resumeSession();
+        const root = document.getElementById('view-root');
+        if (root && StudyApp.state.currentView === 'study') render(root);
+      } catch (err) {
+        console.error('Falha ao controlar o cronômetro flutuante:', err);
+      }
+    });
+  }
 })(window.StudyApp);

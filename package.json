@@ -1,6 +1,6 @@
 {
   "name": "crono-estudos",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "Aplicativo pessoal de controle de tempo de estudos em HTML/CSS/JS puro com IndexedDB, pronto para Electron e Capacitor.",
   "author": "Uso Pessoal",
   "main": "electron/main.js",

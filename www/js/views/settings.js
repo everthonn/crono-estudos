@@ -29,6 +29,13 @@
       </div>
 
       <div class="settings-stack">
+        ${(window.cronoDesktop || (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform())) ? `
+        <section class="card">
+          <div class="card-header"><h2 class="card-title">Atalho para pausar e retomar</h2><span class="badge badge-neutral">Funciona em segundo plano</span></div>
+          <p style="margin:0 0 14px;font-size:13.5px;color:var(--text-secondary);line-height:1.55;">Use a combinação abaixo para pausar ou retomar. No computador funciona mesmo com o app minimizado; no Android, quando o app estiver aberto e em foco. Padrão: <strong>Ctrl + Alt + P</strong>.</p>
+          <div class="settings-actions"><button type="button" class="btn btn-secondary" id="btn-capture-hotkey">Alterar atalho</button><span id="timer-hotkey-label" class="badge badge-success">${esc((StudyApp.state.settings.timerHotkey || 'Control+Alt+P').replace('Control', 'Ctrl').replaceAll('+', ' + '))}</span></div>
+          <p id="timer-hotkey-hint" style="margin:10px 0 0;font-size:12px;color:var(--text-muted);">É necessário usar Ctrl, Alt ou Shift junto com outra tecla.</p>
+        </section>` : ''}
         <section class="card">
           <div class="card-header">
             <h2 class="card-title">Sincronização entre dispositivos</h2>
@@ -236,6 +243,40 @@
     });
     const logoutButton = container.querySelector('#btn-cloud-logout');
     if (logoutButton) logoutButton.addEventListener('click', async () => { await StudyApp.cloud.signOut(); StudyApp.ui.toast('Você saiu da conta.', 'info'); });
+
+    const captureHotkey = container.querySelector('#btn-capture-hotkey');
+    if (captureHotkey) captureHotkey.addEventListener('click', () => {
+      const hint = container.querySelector('#timer-hotkey-hint');
+      captureHotkey.textContent = 'Pressione a combinação…';
+      hint.textContent = 'Pressione Ctrl, Alt ou Shift junto com a tecla desejada. Esc cancela.';
+      const capture = async (event) => {
+        event.preventDefault(); event.stopPropagation();
+        if (event.key === 'Escape') { window.removeEventListener('keydown', capture, true); captureHotkey.textContent = 'Alterar atalho'; return; }
+        if (['Control', 'Alt', 'Shift', 'Meta'].includes(event.key)) return;
+        const parts = [];
+        if (event.ctrlKey) parts.push('Control');
+        if (event.altKey) parts.push('Alt');
+        if (event.shiftKey) parts.push('Shift');
+        if (event.metaKey) parts.push('Super');
+        if (!parts.length) { hint.textContent = 'Adicione Ctrl, Alt ou Shift à combinação.'; return; }
+        const keyMap = { ' ': 'Space', ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', ',': 'Comma', '.': 'Period' };
+        let key = keyMap[event.key] || event.key;
+        if (key.length === 1) key = key.toUpperCase();
+        const accelerator = [...parts, key].join('+');
+        window.removeEventListener('keydown', capture, true);
+        try {
+          const ok = window.cronoDesktop ? await window.cronoDesktop.hotkey.set(accelerator) : true;
+          if (!ok) throw new Error('Esse atalho já está em uso ou não é válido.');
+          await StudyApp.db.setSetting('timerHotkey', accelerator);
+          StudyApp.ui.toast('Atalho atualizado.', 'success');
+          render(container);
+        } catch (error) {
+          captureHotkey.textContent = 'Alterar atalho';
+          hint.textContent = error.message || 'Não foi possível registrar esse atalho.';
+        }
+      };
+      window.addEventListener('keydown', capture, true);
+    });
 
     const hoursInput = container.querySelector('#max-hours-input');
     const minutesInput = container.querySelector('#max-minutes-input');

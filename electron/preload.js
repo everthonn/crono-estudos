@@ -7,9 +7,20 @@
  */
 'use strict';
 
-const { contextBridge } = require('electron');
+const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('cronoDesktop', {
   isElectron: true,
-  platform: process.platform
+  platform: process.platform,
+  hotkey: {
+    set: (accelerator) => ipcRenderer.invoke('hotkey:set', accelerator),
+    onToggle: (callback) => ipcRenderer.on('hotkey:toggle', callback)
+  },
+  floatingTimer: {
+    open: () => ipcRenderer.send('floating-timer:open'),
+    update: (data) => ipcRenderer.send('floating-timer:update', data),
+    onData: (callback) => ipcRenderer.on('floating-timer:data', (_event, data) => callback(data)),
+    action: (action) => ipcRenderer.send('floating-timer:action', action),
+    onAction: (callback) => ipcRenderer.on('floating-timer:action', (_event, action) => callback(action))
+  }
 });

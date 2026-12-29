@@ -18,6 +18,8 @@
   ];
 
   let tickTimerId = null;
+  let androidNotificationActive = false;
+  let androidNotificationUnavailable = false;
 
   function formatMiniCountdown(ms) {
     const totalSeconds = Math.max(0, Math.ceil(ms / StudyApp.time.MS_SEC));
@@ -147,10 +149,50 @@
     const live = StudyApp.timer.getLiveMetrics();
     const esc = StudyApp.escapeHtml;
 
-    if (!live || (!StudyApp.state.activeSegment && !StudyApp.state.activeBreak)) {
+    const notificationPlugin = window.Capacitor && window.Capacitor.isNativePlatform() && window.Capacitor.Plugins
+      ? window.Capacitor.Plugins.StudyNotification : null;
+    if (notificationPlugin && !androidNotificationUnavailable) {
+      if (live) {
+        const session = StudyApp.state.activeSession;
+        const isBreak = Boolean(live.pomodoro && live.pomodoro.phase === 'break');
+        const entries = isBreak ? StudyApp.timer.getSessionBreaks(session.id) : StudyApp.timer.getSessionSegments(session.id);
+        const last = entries[entries.length - 1];
+        const partialMs = session.paused && last ? last.durationMs || 0 : (isBreak ? live.activeBreakElapsedMs : live.segmentCountedMs);
+        const payload = { total: StudyApp.time.formatClock(live.sessionTotalCountedMs), partial: StudyApp.time.formatClock(partialMs), paused: Boolean(session.paused), isBreak };
+        const method = androidNotificationActive ? 'update' : 'start';
+        androidNotificationActive = true;
+        notificationPlugin[method](payload).catch((error) => {
+          androidNotificationActive = false;
+          androidNotificationUnavailable = true;
+          console.warn('Notificação do cronômetro indisponível:', error);
+        });
+      } else if (androidNotificationActive) {
+        notificationPlugin.stop().catch(() => {});
+        androidNotificationActive = false;
+      }
+    }
+    if (!live) androidNotificationUnavailable = false;
+
+    if (live && StudyApp.updateMobileFloatingPanel) StudyApp.updateMobileFloatingPanel(live);
+
+    if (!live || (!StudyApp.state.activeSegment && !StudyApp.state.activeBreak && !StudyApp.state.activeSession?.paused)) {
       if (sidebarSlot) sidebarSlot.innerHTML = '';
       if (mobileSlot) mobileSlot.innerHTML = '';
       return;
+    }
+
+    if (window.cronoDesktop && window.cronoDesktop.floatingTimer) {
+      const session = StudyApp.state.activeSession;
+      const isBreak = Boolean(live.pomodoro && live.pomodoro.phase === 'break');
+      const entries = isBreak ? StudyApp.timer.getSessionBreaks(session.id) : StudyApp.timer.getSessionSegments(session.id);
+      const last = entries[entries.length - 1];
+      const partialMs = session.paused && last ? last.durationMs || 0 : (isBreak ? live.activeBreakElapsedMs : live.segmentCountedMs);
+      window.cronoDesktop.floatingTimer.update({
+        total: StudyApp.time.formatClock(live.sessionTotalCountedMs),
+        partial: StudyApp.time.formatClock(partialMs),
+        paused: Boolean(session.paused),
+        break: isBreak
+      });
     }
 
     const pomo = live.pomodoro;
@@ -167,7 +209,9 @@
         ? pomo.nextTopic
         : { name: `Ciclo ${pomo ? pomo.cycle : 1}` };
 
-    const clock = pomo
+    const clock = StudyApp.state.activeSession.paused
+      ? StudyApp.time.formatClock(live.sessionTotalCountedMs)
+      : pomo
       ? formatMiniCountdown(pomo.phaseRemainingMs)
       : StudyApp.time.formatClock(live.sessionTotalCountedMs);
     const mobileClock = isBreak ? `Pausa ${clock}` : clock;
@@ -272,6 +316,17 @@
     buildNavigation();
     bindResumeEvents();
 
+    if (window.Capacitor && window.Capacitor.isNativePlatform() && window.Capacitor.Plugins && window.Capacitor.Plugins.StudyNotification) {
+      window.Capacitor.Plugins.StudyNotification.addListener('action', async () => {
+        try {
+          if (StudyApp.state.activeSession && StudyApp.state.activeSession.paused) await StudyApp.timer.resumeSession();
+          else if (StudyApp.state.activeSession) await StudyApp.timer.pauseSession();
+          updateGlobalLiveIndicators();
+          if (StudyApp.state.currentView === 'study') refreshCurrentView();
+        } catch (error) { console.error('Falha ao controlar cronômetro pela notificação:', error); }
+      });
+    }
+
     try {
       await StudyApp.db.loadAllIntoState();
       await StudyApp.db.seedDefaultCurriculum();
@@ -291,6 +346,41 @@
         `;
       }
       return;
+    }
+
+    if (window.cronoDesktop && window.cronoDesktop.hotkey) {
+      const accelerator = StudyApp.state.settings.timerHotkey || 'Control+Alt+P';
+      if (accelerator !== 'Control+Alt+P') await window.cronoDesktop.hotkey.set(accelerator);
+      window.cronoDesktop.hotkey.onToggle(async () => {
+        const session = StudyApp.state.activeSession;
+        if (!session) return;
+        try {
+          if (session.paused) await StudyApp.timer.resumeSession();
+          else await StudyApp.timer.pauseSession();
+          updateGlobalLiveIndicators();
+          if (StudyApp.state.currentView === 'study') refreshCurrentView();
+        } catch (error) { console.error('Falha ao alternar o cronômetro pelo atalho:', error); }
+      });
+    } else {
+      window.addEventListener('keydown', async (event) => {
+        const parts = [];
+        if (event.ctrlKey) parts.push('Control');
+        if (event.altKey) parts.push('Alt');
+        if (event.shiftKey) parts.push('Shift');
+        if (event.metaKey) parts.push('Super');
+        let key = event.key.length === 1 ? event.key.toUpperCase() : event.key;
+        const aliases = { ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', ' ': 'Space' };
+        key = aliases[key] || key;
+        if ([...parts, key].join('+') !== (StudyApp.state.settings.timerHotkey || 'Control+Alt+P')) return;
+        event.preventDefault();
+        if (!StudyApp.state.activeSession) return;
+        try {
+          if (StudyApp.state.activeSession.paused) await StudyApp.timer.resumeSession();
+          else await StudyApp.timer.pauseSession();
+          updateGlobalLiveIndicators();
+          if (StudyApp.state.currentView === 'study') refreshCurrentView();
+        } catch (error) { console.error('Falha ao alternar o cronômetro pela tecla:', error); }
+      });
     }
 
     // Avança fases vencidas caso o app tenha sido fechado durante um Pomodoro

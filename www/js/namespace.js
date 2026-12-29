@@ -48,7 +48,8 @@
     settings: {
       maxSegmentMs: StudyApp.DEFAULT_MAX_SEGMENT_MS,
       pomodoro: { ...StudyApp.DEFAULT_POMODORO },
-      pinnedExamId: null
+      pinnedExamId: null,
+      timerHotkey: 'Control+Alt+P'
     },
     activeSession: null,
     activeSegment: null,

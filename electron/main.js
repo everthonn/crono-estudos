@@ -12,14 +12,32 @@
 
 const fs = require('fs');
 const path = require('path');
-const { app, BrowserWindow, Menu, Tray, nativeImage, shell } = require('electron');
+const { app, BrowserWindow, Menu, Tray, nativeImage, shell, ipcMain, globalShortcut } = require('electron');
 
 const MIN_SPLASH_MS = 1100;
 
 let splashWindow = null;
 let mainWindow = null;
 let trayIcon = null;
+let floatingWindow = null;
 let isQuitting = false;
+let timerHotkey = 'Control+Alt+P';
+
+function registerTimerHotkey(accelerator) {
+  if (!accelerator || typeof accelerator !== 'string') return false;
+  const previous = timerHotkey;
+  if (previous) globalShortcut.unregister(previous);
+  const registered = globalShortcut.register(accelerator, () => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('hotkey:toggle');
+  });
+  if (registered) timerHotkey = accelerator;
+  else if (previous) globalShortcut.register(previous, () => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('hotkey:toggle');
+  });
+  return registered;
+}
+
+ipcMain.handle('hotkey:set', (_event, accelerator) => registerTimerHotkey(accelerator));
 
 /** Resolve o melhor ícone disponível (ICO no Windows, PNG como fallback). */
 function resolveIconPath() {
@@ -134,6 +152,31 @@ function createMainWindow(iconPath) {
   });
 }
 
+function createFloatingWindow() {
+  if (floatingWindow && !floatingWindow.isDestroyed()) {
+    floatingWindow.show();
+    floatingWindow.focus();
+    return;
+  }
+  floatingWindow = new BrowserWindow({
+    width: 300, height: 190, minWidth: 260, minHeight: 170,
+    alwaysOnTop: true, frame: false, resizable: true, show: false,
+    backgroundColor: '#10141d', title: 'CronoEstudos · Timer',
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true }
+  });
+  floatingWindow.loadFile(path.join(__dirname, 'floating.html'));
+  floatingWindow.once('ready-to-show', () => floatingWindow && floatingWindow.show());
+  floatingWindow.on('closed', () => { floatingWindow = null; });
+}
+
+ipcMain.on('floating-timer:open', createFloatingWindow);
+ipcMain.on('floating-timer:update', (_event, data) => {
+  if (floatingWindow && !floatingWindow.isDestroyed()) floatingWindow.webContents.send('floating-timer:data', data);
+});
+ipcMain.on('floating-timer:action', (_event, action) => {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('floating-timer:action', action);
+});
+
 // Garante instância única do app no desktop
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -144,6 +187,7 @@ if (!gotLock) {
   });
 
   app.whenReady().then(() => {
+    registerTimerHotkey(timerHotkey);
     const iconPath = resolveIconPath();
     createTrayIcon(iconPath);
     createSplashWindow(iconPath);
@@ -165,4 +209,5 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   isQuitting = true;
+  globalShortcut.unregisterAll();
 });

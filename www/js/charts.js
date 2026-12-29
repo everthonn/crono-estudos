@@ -150,8 +150,66 @@
     `;
   }
 
+  function renderDailyTrend(days) {
+    const width = 640;
+    const height = 220;
+    const pad = { top: 18, right: 16, bottom: 36, left: 16 };
+    const plotW = width - pad.left - pad.right;
+    const plotH = height - pad.top - pad.bottom;
+    const max = Math.max(1, ...days.map((d) => d.value));
+    const points = days.map((day, index) => ({
+      ...day,
+      x: pad.left + (days.length <= 1 ? plotW / 2 : (index / (days.length - 1)) * plotW),
+      y: pad.top + plotH - (day.value / max) * plotH
+    }));
+    const path = points.map((p, i) => `${i ? 'L' : 'M'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+    const esc = StudyApp.escapeHtml;
+    return `<div class="analysis-chart-wrap"><svg class="analysis-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Evolução diária do tempo de estudo">
+      <line x1="${pad.left}" y1="${pad.top + plotH}" x2="${width - pad.right}" y2="${pad.top + plotH}" class="analysis-axis" />
+      <path d="${path}" class="trend-line" />
+      ${points.map((p) => `<circle cx="${p.x}" cy="${p.y}" r="4" class="trend-point"><title>${esc(p.label)}: ${StudyApp.time.formatDuration(p.value)}</title></circle>`).join('')}
+      ${points.map((p, i) => (i % Math.max(1, Math.ceil(points.length / 7)) === 0 || i === points.length - 1 ? `<text x="${p.x}" y="${height - 10}" text-anchor="middle" class="analysis-label">${esc(p.shortLabel)}</text>` : '')).join('')}
+    </svg></div>`;
+  }
+
+  function renderPie(items, opts) {
+    const options = opts || {};
+    const total = items.reduce((sum, item) => sum + item.value, 0);
+    const size = 240;
+    const center = size / 2;
+    const radius = 108;
+    if (!total || !items.length) return '';
+    let angle = -Math.PI / 2;
+    const esc = StudyApp.escapeHtml;
+    const slices = items.map((item) => {
+      const next = angle + (item.value / total) * Math.PI * 2;
+      const x1 = center + radius * Math.cos(angle);
+      const y1 = center + radius * Math.sin(angle);
+      const x2 = center + radius * Math.cos(next);
+      const y2 = center + radius * Math.sin(next);
+      const largeArc = next - angle > Math.PI ? 1 : 0;
+      const d = items.length === 1
+        ? `M ${center} ${center - radius} A ${radius} ${radius} 0 1 1 ${center - 0.01} ${center - radius} Z`
+        : `M ${center} ${center} L ${x1} ${y1} A ${radius} ${radius} 0 ${largeArc} 1 ${x2} ${y2} Z`;
+      const pct = (item.value / total * 100).toFixed(1).replace('.', ',');
+      const title = `${esc(item.label)}: ${StudyApp.time.formatDuration(item.value)} (${pct}%)`;
+      const path = `<path d="${d}" fill="${esc(item.color)}" stroke="var(--bg-surface)" stroke-width="2" ${options.interactive ? `class="pie-slice" data-slice-id="${esc(item.id)}" role="button" tabindex="0"` : ''}><title>${title}</title></path>`;
+      angle = next;
+      return path;
+    }).join('');
+    return `<div class="pie-wrap"><svg class="pie-svg" viewBox="0 0 ${size} ${size}" role="img" aria-label="Gráfico de pizza da distribuição do tempo">${slices}</svg></div>`;
+  }
+
+  function renderWeekdayBars(items) {
+    const max = Math.max(1, ...items.map((item) => item.value));
+    return `<div class="weekday-chart">${items.map((item) => `<div class="weekday-row"><span class="weekday-label">${StudyApp.escapeHtml(item.label)}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.max(item.value ? 3 : 0, item.value / max * 100).toFixed(1)}%;background:var(--accent);"></div></div><span class="weekday-value">${item.value ? StudyApp.time.formatDuration(item.value) : '—'}</span></div>`).join('')}</div>`;
+  }
+
   StudyApp.charts = {
     renderDonut,
-    renderBars
+    renderBars,
+    renderPie,
+    renderDailyTrend,
+    renderWeekdayBars
   };
 })(window.StudyApp);
